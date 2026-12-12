@@ -17,7 +17,12 @@ import java.util.*;
  public WebSourceService(JdbcTemplate j,DocumentService d,PermissionService p){jdbc=j;documents=d;permissions=p;}
  public record Source(long id,String url,String title,long documentId,String status,String checkedAt){}
  private final org.springframework.jdbc.core.RowMapper<Source> row=(r,i)->new Source(r.getLong("id"),r.getString("url"),r.getString("title"),r.getLong("document_id"),r.getString("status"),r.getString("checked_at"));
- public List<Source> list(Long kb){return jdbc.query("SELECT w.*,d.status FROM web_source w JOIN document d ON d.id=w.document_id WHERE w.knowledge_base_id=? ORDER BY w.id DESC LIMIT 100",row,kb);}
+ public List<Source> list(Long kb, Long beforeId, int limit) {
+  String sql = "SELECT w.*,d.status FROM web_source w JOIN document d ON d.id=w.document_id WHERE w.knowledge_base_id=?";
+  String order = " ORDER BY w.id DESC LIMIT ?";
+  if (beforeId == null) return jdbc.query(sql + order, row, kb, limit);
+  return jdbc.query(sql + " AND w.id<?" + order, row, kb, beforeId, limit);
+ }
  public Source find(Long kb,long id){return jdbc.query("SELECT w.*,d.status FROM web_source w JOIN document d ON d.id=w.document_id WHERE w.knowledge_base_id=? AND w.id=?",row,kb,id).stream().findFirst().orElseThrow(()->new BusinessException(ErrorCode.NOT_FOUND));}
  @Transactional public Source save(Long kb,Long id,String url,PublicPageFetcher.Page page,JwtPrincipal user) throws IOException {
   permissions.requireKnowledgeBaseAccess(kb,user,true);jdbc.queryForList("SELECT id FROM knowledge_base WHERE id=? FOR UPDATE",kb);permissions.requireKnowledgeBaseAccess(kb,user,true);

@@ -16,6 +16,7 @@ vue/.vite/
 output/
 .playwright-cli/
 ai/
+agents/__pycache__/
 
 # Private documents and generated review artifacts stay on this computer.
 .report-work/

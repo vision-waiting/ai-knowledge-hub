@@ -61,7 +61,7 @@ onBeforeUnmount(() => { generation++; historyRequest++ })
       <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
       <div v-if="generating" class="tool-panel tool-empty" role="status"><el-icon class="is-loading"><Refresh /></el-icon><h2>正在整理资料</h2><p>完成后会自动保存到历史结果，请稍候。</p></div>
       <article v-else-if="result" class="tool-panel analysis-result">
-        <header class="tool-result-heading"><div><span class="section-kicker">{{ result.type === 'COMPARE' ? '对比结果' : '文档总结' }}</span><h2>{{ result.title }}</h2><p class="muted">{{ formatDate(result.createdAt) }} · {{ result.mode === 'OPENAI_COMPATIBLE' ? 'AI 生成' : '原文整理' }}</p></div><SaveNoteButton :content="result.content" :title="result.title" /></header>
+        <header class="tool-result-heading"><div><span class="section-kicker">{{ result.type === 'COMPARE' ? '对比结果' : '文档总结' }}</span><h2>{{ result.title }}</h2><p class="muted">{{ formatDate(result.createdAt) }} · {{ result.mode === 'PYTHON_AGENT' ? '多文档对比 Agent' : result.mode === 'OPENAI_COMPATIBLE' ? 'AI 生成' : '原文整理' }}</p></div><SaveNoteButton :content="result.content" :title="result.title" /></header>
         <p v-if="result.sourceNotice" class="source-notice">{{ result.sourceNotice }}</p>
         <div class="markdown-body" v-html="renderMarkdown(result.content)" />
       </article>

@@ -81,6 +81,26 @@ flowchart LR
 
 ## 环境要求
 
+### 本地运行 Python Agent
+
+问答页的「知识问答 Agent」和分析页的「文档对比」共用一个 Python 服务。需要 Python 3.11 或更高版本，以及可用的 Ollama 模型。以下命令在项目根目录运行，使用本项目的本地模型 `qwen3.5:4b`。Ollama 的安装与模型获取见[本地 AI 配置](docs/local-ai.md)。
+
+```powershell
+uv venv --python 3.13 .runtime/agent-venv
+uv pip install --python .runtime/agent-venv/Scripts/python.exe -r agents/requirements.txt
+& .runtime/agent-venv/Scripts/python.exe -m uvicorn service:app --app-dir agents --host 127.0.0.1 --port 8765
+```
+
+在项目 `.env` 增加 `PYTHON_AGENT_URL=http://127.0.0.1:8765`，在另一个终端运行 `.\start-local-ai.ps1`。若此前已启动 Java，请先重启该项目的后端进程以加载配置。Python 进程可通过 `AGENT_MODEL` 和 `AGENT_OLLAMA_URL` 指定模型名与 Ollama 地址，默认地址为 `http://127.0.0.1:11434`。Python 服务设计为内部服务，请绑定回环地址。对浏览器提供鉴权的是 Java。
+
+1. 在问答页选择「知识问答 Agent」，发送首问后在同一会话追问，点击回答编号可查看原文。
+2. 在「文档对比」中选择 2～5 份已就绪资料，填写共同关注点后生成。已配置 Python 服务时，该入口自动使用对比 Agent；文档总结沿用原有模型配置。
+3. 在独立验收环境可运行 `& .runtime/agent-venv/Scripts/python.exe -X utf8 scripts/verify-python-agents.py http://127.0.0.1:8080`。脚本注册专用测试账号，上传三份人工构造的资料，检查连续对话、拒答、引用、对比和历史回读，并在结束时删除测试知识库。
+
+实际协议、验收结果与面试问答见[项目面试手册](docs/RAG知识库项目面试手册.md)。
+
+### 主应用依赖
+
 - Node.js 20+
 - Java 21（通过 `JAVA_HOME` 或 PATH 配置）
 - Maven 3.9+

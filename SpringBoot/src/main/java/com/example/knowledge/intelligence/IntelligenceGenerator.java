@@ -14,11 +14,14 @@ import static com.example.knowledge.intelligence.IntelligenceModels.*;
 public class IntelligenceGenerator {
     private final AiService ai;
     private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Autowired private com.example.knowledge.agent.PythonAgents agents;
     public IntelligenceGenerator(AiService ai, ObjectMapper json) { this.ai = ai; this.json = json; }
     public record Learning(List<Card> cards, List<StoredQuestion> questions, String mode) {}
     public record Text(String content, String mode) {}
 
     public Text analyze(String type, String focus, List<RetrievedChunk> context, List<SourceCoverage> sources) {
+        if ("COMPARE".equals(type) && agents != null && agents.enabled())
+            return new Text(agents.compare(focus, context, sources), com.example.knowledge.agent.PythonAgents.MODE);
         if ("LOCAL_DEMO".equals(ai.mode())) {
             StringBuilder content = new StringBuilder("本地演示 · 原文摘录\n\n");
             if ("COMPARE".equals(type)) content.append("以下按文档并列展示原文，供核对异同；未进行语义推断。\n\n");

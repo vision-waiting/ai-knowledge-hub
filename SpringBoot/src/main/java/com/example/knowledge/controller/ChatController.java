@@ -32,6 +32,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.List;
+import java.util.UUID;
+import org.springframework.web.bind.annotation.PathVariable;
 
 @RestController
 @RequestMapping("/api/chat")
@@ -44,15 +46,20 @@ public class ChatController {
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(@RequestParam Long knowledgeBaseId, @RequestParam String question,
                              @RequestParam(required = false) Long sessionId,
-                             @RequestParam(required = false) String provider) {
-        return stream(sessionId, knowledgeBaseId, question, CurrentUser.require(), provider);
+                             @RequestParam(required = false) String provider,
+                             @RequestParam(required = false) UUID requestId) {
+        return stream(sessionId, knowledgeBaseId, question, CurrentUser.require(), provider, requestId);
+    }
+
+    @GetMapping("/agent-runs/{id}") public Result<ChatService.RunStatus> agentRun(@PathVariable UUID id) {
+        return Result.success(service.runStatus(id, CurrentUser.require()));
     }
 
     public SseEmitter stream(Long sessionId, Long knowledgeBaseId, String question, JwtPrincipal user) {
-        return stream(sessionId, knowledgeBaseId, question, user, null);
+        return stream(sessionId, knowledgeBaseId, question, user, null, null);
     }
 
-    public SseEmitter stream(Long sessionId, Long knowledgeBaseId, String question, JwtPrincipal user, String provider) {
+    public SseEmitter stream(Long sessionId, Long knowledgeBaseId, String question, JwtPrincipal user, String provider, UUID requestId) {
         SseEmitter emitter = new SseEmitter(120_000L);
         AtomicBoolean cancelled = new AtomicBoolean(false);
         AtomicReference<Future<?>> task = new AtomicReference<>();
@@ -82,7 +89,7 @@ public class ChatController {
                         catch (IOException exception) { cancelled.set(true); throw new RuntimeException(exception); }
                     }
                 }, cancelled::get, metadata -> send(emitter, "meta", metadata, cancelled), provider,
-                        status -> send(emitter, "status", status, cancelled));
+                        status -> send(emitter, "status", status, cancelled), requestId);
                 if (cancelled.get()) return;
                 for (var citation : answer.citations()) emitter.send(SseEmitter.event().name("citation").data(citation));
                 if (cancelled.get()) return;

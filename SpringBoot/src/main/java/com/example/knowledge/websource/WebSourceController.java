@@ -11,7 +11,12 @@ public class WebSourceController {
  private final WebSourceService service;private final PublicPageFetcher fetcher;private final PermissionService permissions;
  public WebSourceController(WebSourceService s,PublicPageFetcher f,PermissionService p){service=s;fetcher=f;permissions=p;}
  public record Request(@NotBlank @Size(max=2000) String url){}
- @GetMapping public Result<List<WebSourceService.Source>> list(@PathVariable Long kb){permissions.requireKnowledgeBaseAccess(kb,CurrentUser.require(),true);return Result.success(service.list(kb));}
+ @GetMapping public Result<List<WebSourceService.Source>> list(@PathVariable Long kb,
+   @RequestParam(required=false) Long beforeId, @RequestParam(defaultValue="100") int limit) {
+  permissions.requireKnowledgeBaseAccess(kb, CurrentUser.require(), true);
+  if (limit < 1 || limit > 100 || (beforeId != null && beforeId < 1)) throw new BusinessException(ErrorCode.BAD_REQUEST);
+  return Result.success(service.list(kb, beforeId, limit));
+ }
  @PostMapping public Result<WebSourceService.Source> create(@PathVariable Long kb,@Valid @RequestBody Request body) throws java.io.IOException {
   permissions.requireKnowledgeBaseAccess(kb,CurrentUser.require(),true);var page=fetcher.fetch(body.url().trim());return Result.success(service.save(kb,null,body.url().trim(),page,CurrentUser.require()));
  }

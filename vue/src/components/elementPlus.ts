@@ -1,4 +1,5 @@
 import type { App } from 'vue'
+import { ElLoading } from 'element-plus/es/components/loading/index.mjs'
 import { ElAlert } from 'element-plus/es/components/alert/index.mjs'
 import { ElButton } from 'element-plus/es/components/button/index.mjs'
 import { ElCard } from 'element-plus/es/components/card/index.mjs'
@@ -29,5 +30,6 @@ import { ElTag } from 'element-plus/es/components/tag/index.mjs'
 import { ElTooltip } from 'element-plus/es/components/tooltip/index.mjs'
 
 export function installComponents(app: App) {
+  app.use(ElLoading)
   for (const component of [ElAlert, ElButton, ElCard, ElDescriptions, ElDescriptionsItem, ElDialog, ElDrawer, ElDropdown, ElDropdownItem, ElDropdownMenu, ElEmpty, ElForm, ElFormItem, ElIcon, ElInput, ElOption, ElPagination, ElRadioButton, ElRadioGroup, ElSelect, ElSkeleton, ElSwitch, ElTabPane, ElTable, ElTableColumn, ElTabs, ElTag, ElTooltip]) app.use(component)
 }

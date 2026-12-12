@@ -9,6 +9,7 @@ import com.example.knowledge.entity.KnowledgeBase;
 import com.example.knowledge.mapper.DocumentMapper;
 import com.example.knowledge.mapper.KnowledgeBaseMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Publishes a completed version atomically; retrieval never sees two current versions. */
@@ -16,8 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class DocumentVersionActivation {
     private final DocumentMapper documents;
     private final KnowledgeBaseMapper bases;
-    public DocumentVersionActivation(DocumentMapper documents, KnowledgeBaseMapper bases) {
-        this.documents = documents; this.bases = bases;
+    private final JdbcTemplate jdbc;
+    public DocumentVersionActivation(DocumentMapper documents, KnowledgeBaseMapper bases, JdbcTemplate jdbc) {
+        this.documents = documents; this.bases = bases; this.jdbc = jdbc;
     }
     @Transactional
     public void activate(Document document) {
@@ -30,6 +32,9 @@ public class DocumentVersionActivation {
                     .eq("knowledge_base_id", document.getKnowledgeBaseId()).eq("status", "SUCCESS")
                     .set("status", "ARCHIVED").set("updated_at", java.time.LocalDateTime.now()));
             if (archived != 1) throw new BusinessException(ErrorCode.CONFLICT, "原版本已不再是当前版本");
+            // Publish the source pointer in the same transaction as the new current version.
+            jdbc.update("UPDATE web_source SET document_id=? WHERE knowledge_base_id=? AND document_id=?",
+                    document.getId(), document.getKnowledgeBaseId(), document.getPreviousVersionId());
         }
         documents.update(null, new UpdateWrapper<Document>().eq("id", document.getId()).set("status", "SUCCESS")
                 .set("error_message", null).set("updated_at", java.time.LocalDateTime.now()));

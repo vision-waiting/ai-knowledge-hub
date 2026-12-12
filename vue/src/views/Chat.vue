@@ -159,7 +159,7 @@ onBeforeUnmount(() => { routeRequest++; sendRequest++; chat.stop() })
             <span class="model-name">{{ modelsLoading ? '加载中…' : selectedModel?.model }}</span>
           </div>
           <p v-if="modelsError" class="model-error" role="alert">{{ modelsError }} <button type="button" class="ghost-button" @click="loadModels">重试</button></p>
-          <p v-else id="chat-model-description" class="model-description">{{ provider === 'cloud' ? '将问题、会话上下文和相关资料片段发送至云端 API，按服务商规则计费。' : provider === 'local' ? '默认在本机生成回答；繁忙时排队，不会自动切换到云端。' : '使用管理员配置的默认服务，可能连接远端模型；具体处理位置请向管理员确认。' }}</p>
+          <p v-else id="chat-model-description" class="model-description">{{ provider === 'python' ? '根据会话与授权资料回答，证据不足时可补查一次。' : provider === 'cloud' ? '将问题、会话上下文和相关资料片段发送至云端 API，按服务商规则计费。' : provider === 'local' ? '默认在本机生成回答；繁忙时排队，不会自动切换到云端。' : '使用管理员配置的默认服务，可能连接远端模型；具体处理位置请向管理员确认。' }}</p>
           <textarea v-model="question" rows="2" maxlength="4000" placeholder="针对当前知识库提问，Shift + Enter 换行" aria-label="问题" :disabled="chat.historyLoading || !item" @keydown.enter.exact="event => { if (!event.isComposing) { event.preventDefault(); send() } }" />
           <p v-if="chat.loading && chat.status" class="model-description" role="status">{{ chat.status }}</p>
           <div class="composer-footer"><span>{{ question.length }} / 4000</span><div><el-button v-if="chat.loading" :icon="VideoPause" @click="chat.stop">停止</el-button><el-button type="primary" :icon="Promotion" :disabled="chat.loading || chat.historyLoading || !question.trim() || !item || !selectedModel?.configured" native-type="submit">发送</el-button></div></div>

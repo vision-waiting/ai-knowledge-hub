@@ -18,20 +18,32 @@ public class ReviewController {
  public record Card(long id,long studyId,long knowledgeBaseId,String front,String back,int intervalDays,int repetitions,String dueAt){}
  private final org.springframework.jdbc.core.RowMapper<Card> row=(r,i)->new Card(r.getLong("id"),r.getLong("study_id"),r.getLong("knowledge_base_id"),r.getString("front"),r.getString("back"),r.getInt("interval_days"),r.getInt("repetitions"),r.getString("due_at"));
  @Transactional @PostMapping("/study/{id}/review-plan") public Result<Integer> plan(@PathVariable Long id){
-  var user=CurrentUser.require();var source=study.study(id,user);
-  jdbc.queryForList("SELECT id FROM study_session WHERE id=? AND user_id=? FOR UPDATE",id,user.userId());
-  if(jdbc.queryForObject("SELECT COUNT(*) FROM review_card WHERE user_id=?",Integer.class,user.userId())>5000)throw new BusinessException(ErrorCode.CONFLICT,"复习卡片已达到 5000 张限制");
-  int added=0;
-  for(int i=0;i<source.cards().size();i++){
-   if(jdbc.queryForObject("SELECT COUNT(*) FROM review_card WHERE study_id=? AND card_index=? AND user_id=?",Integer.class,id,i,user.userId())>0)continue;
-   var c=source.cards().get(i);jdbc.update("INSERT INTO review_card(user_id,study_id,knowledge_base_id,card_index,front,back) VALUES (?,?,?,?,?,?)",user.userId(),id,source.knowledgeBaseId(),i,c.front(),c.back());added++;
+  var user = CurrentUser.require();
+  // Take the user lock before the first consistent read establishes a MySQL snapshot.
+  jdbc.queryForObject("SELECT id FROM sys_user WHERE id=? FOR UPDATE", Long.class, user.userId());
+  var source = study.study(id, user);
+  var existing = new java.util.HashSet<>(jdbc.queryForList(
+    "SELECT card_index FROM review_card WHERE study_id=? AND user_id=?", Integer.class, id, user.userId()));
+  var missing = java.util.stream.IntStream.range(0, source.cards().size())
+    .filter(index -> !existing.contains(index)).boxed().toList();
+  if (missing.isEmpty()) return Result.success(0);
+  long total = jdbc.queryForObject("SELECT COUNT(*) FROM review_card WHERE user_id=?", Long.class, user.userId());
+  if (total + missing.size() > 5000) throw new BusinessException(ErrorCode.CONFLICT, "复习卡片不能超过 5000 张");
+  for (int index : missing) {
+   var card = source.cards().get(index);
+   jdbc.update("INSERT INTO review_card(user_id,study_id,knowledge_base_id,card_index,front,back) VALUES (?,?,?,?,?,?)",
+     user.userId(), id, source.knowledgeBaseId(), index, card.front(), card.back());
   }
-  return Result.success(added);
+  return Result.success(missing.size());
  }
  @GetMapping("/review") public Result<List<Card>> due(@RequestParam(defaultValue="false") boolean all){
   var user=CurrentUser.require();
-  var cards=jdbc.query("SELECT * FROM review_card WHERE user_id=?"+(all?"":" AND due_at<=CURRENT_TIMESTAMP")+" ORDER BY due_at,id LIMIT 200",row,user.userId());
-  return Result.success(cards.stream().filter(c->{try{permissions.requireKnowledgeBaseAccess(c.knowledgeBaseId(),user,false);return true;}catch(BusinessException e){return false;}}).toList());
+  // Apply access before LIMIT so revoked memberships cannot hide later accessible cards.
+  var cards=jdbc.query("SELECT r.* FROM review_card r JOIN knowledge_base k ON k.id=r.knowledge_base_id WHERE r.user_id=? AND k.status=1"
+    +" AND (? OR k.owner_id=? OR k.shared=true OR EXISTS (SELECT 1 FROM knowledge_member m WHERE m.knowledge_base_id=k.id AND m.user_id=?))"
+    +(all?"":" AND r.due_at<=CURRENT_TIMESTAMP")+" ORDER BY r.due_at,r.id LIMIT 200",row,
+    user.userId(),"ADMIN".equalsIgnoreCase(user.role()),user.userId(),user.userId());
+  return Result.success(cards);
  }
  @Transactional @PostMapping("/review/{id}") public Result<Card> review(@PathVariable long id,@Valid @RequestBody Request body){
   var user=CurrentUser.require();var cards=jdbc.query("SELECT * FROM review_card WHERE id=? AND user_id=? FOR UPDATE",row,id,user.userId());

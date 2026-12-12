@@ -24,6 +24,8 @@ public class ChatModelRouter {
     private final String localModel;
     private final String cloudModel;
     private final boolean localEnabled;
+    @org.springframework.beans.factory.annotation.Value("${knowledge.agent-url:}")
+    private String agentUrl = "";
     private final Semaphore localSlots = new Semaphore(1, true);
     private final Semaphore localAdmissions = new Semaphore(3, true);
 
@@ -56,8 +58,11 @@ public class ChatModelRouter {
 
     public String defaultProvider() { return localEnabled ? "local" : "default"; }
     public List<Option> options() {
-        return List.of(new Option(defaultProvider(), localEnabled ? "本地模型" : "默认模型", localModel == null ? "" : localModel, true),
-                new Option("cloud", "云端 API", cloudModel, cloud != null));
+        var options = new java.util.ArrayList<Option>();
+        options.add(new Option(defaultProvider(), localEnabled ? "本地模型" : "默认模型", localModel == null ? "" : localModel, true));
+        options.add(new Option("cloud", "云端 API", cloudModel, cloud != null));
+        if (!agentUrl.isBlank()) options.add(new Option("python", "知识问答 Agent", "", true));
+        return List.copyOf(options);
     }
     public Selection select(String provider) {
         String chosen = provider == null || provider.isBlank() ? defaultProvider() : provider;

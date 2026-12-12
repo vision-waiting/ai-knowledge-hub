@@ -33,6 +33,18 @@ public class SchemaMigration implements InitializingBean {
         addColumn("document", "deleted_status", "VARCHAR(20)");
         addColumn("knowledge_base", "shared", "BOOLEAN NOT NULL DEFAULT FALSE");
         addColumn("knowledge_content", "version", "INT NOT NULL DEFAULT 1");
+        jdbc.update("""
+            UPDATE web_source SET document_id = COALESCE((
+                SELECT MIN(live.id) FROM document old_doc JOIN document live
+                  ON live.knowledge_base_id = old_doc.knowledge_base_id
+                 AND COALESCE(live.version_root_id, live.id) = COALESCE(old_doc.version_root_id, old_doc.id)
+                 AND live.status = 'SUCCESS'
+                WHERE old_doc.id = web_source.document_id AND old_doc.knowledge_base_id = web_source.knowledge_base_id
+                HAVING COUNT(*) = 1
+            ), document_id)
+            WHERE EXISTS (SELECT 1 FROM document archived WHERE archived.id = web_source.document_id
+                          AND archived.status = 'ARCHIVED')
+            """);
     }
     private void addColumn(String table, String column, String definition) throws Exception {
         try (var connection = dataSource.getConnection(); var columns = connection.getMetaData().getColumns(connection.getCatalog(), null, table, column)) {

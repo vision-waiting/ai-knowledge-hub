@@ -14,6 +14,13 @@ async function setup() {
   await flushPromises(); return wrapper
 }
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(listAnalyses).mockResolvedValue([]) })
+it('identifies a saved Python comparison by its generation mode', async () => {
+  vi.mocked(listAnalyses).mockResolvedValue([{ id: 10, knowledgeBaseId: 3, type: 'COMPARE', title: '规范对照',
+    content: '保留期不同', mode: 'PYTHON_AGENT', createdAt: '2026-12-11', documentIds: [1, 2], sourceNotice: '', sources: [] }])
+  const wrapper = await setup()
+  expect(wrapper.find('.tool-result-heading').text()).toContain('多文档对比 Agent')
+  wrapper.unmount()
+})
 it('requires two documents for comparison and preserves selection on generation failure', async () => {
   vi.mocked(createAnalysis).mockRejectedValue(new Error('模型暂时不可用'))
   const wrapper = await setup()

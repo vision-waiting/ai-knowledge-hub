@@ -1,6 +1,6 @@
 import { computed, reactive, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { listMessages, streamUrl } from '@/api/chat'
+import { agentRun, listMessages, streamUrl } from '@/api/chat'
 import { createSseParser } from '@/utils/sse'
 import type { ChatMessage, ChatSession, Citation } from '@/types'
 
@@ -54,6 +54,7 @@ export const useChatStore = defineStore('chat', () => {
     controller = active
     const current = ++generation
     let completed = false
+    const requestId = provider === 'python' ? crypto.randomUUID() : undefined
     const parser = createSseParser(({ event, data }) => {
       if (current !== generation) return
       if (event === 'status') status.value = data
@@ -70,7 +71,7 @@ export const useChatStore = defineStore('chat', () => {
       }
     })
     try {
-      const response = await fetch(streamUrl(id, question, sessionId.value, provider), {
+      const response = await fetch(streamUrl(id, question, sessionId.value, provider, requestId), {
         headers: { Authorization: `Bearer ${localStorage.getItem('ai_kh_token') || ''}`, Accept: 'text/event-stream' }, signal: active.signal,
       })
       if (current !== generation) { await response.body?.cancel(); return }
@@ -94,6 +95,16 @@ export const useChatStore = defineStore('chat', () => {
     } catch (error) {
       if (current === generation && (error as Error).name !== 'AbortError') assistant.error = (error as Error).message || '连接问答服务失败'
     } finally {
+      if (!completed && requestId && current === generation) {
+        try {
+          const run = await agentRun(requestId)
+          if (current === generation) sessionId.value = run.sessionId
+          if (run.state === 'SUCCEEDED' && current === generation) {
+            const saved = (await listMessages(run.sessionId)).find(message => message.id === run.messageId)
+            if (saved && current === generation) Object.assign(assistant, saved, { error: undefined })
+          }
+        } catch { /* Keep the original connection error if the recovery request also fails. */ }
+      }
       if (current === generation) { loading.value = false; status.value = ''; controller = null }
     }
   }

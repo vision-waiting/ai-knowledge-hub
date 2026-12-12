@@ -146,6 +146,18 @@ CREATE TABLE IF NOT EXISTS chat_session (
     INDEX idx_session_kb (knowledge_base_id)
 );
 
+CREATE TABLE IF NOT EXISTS agent_chat_run (
+    user_id BIGINT NOT NULL,
+    request_id VARCHAR(36) NOT NULL,
+    fingerprint CHAR(64) NOT NULL,
+    session_id BIGINT NOT NULL,
+    state VARCHAR(16) NOT NULL,
+    message_id BIGINT,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, request_id),
+    FOREIGN KEY (session_id) REFERENCES chat_session(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS chat_message (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     session_id BIGINT NOT NULL,

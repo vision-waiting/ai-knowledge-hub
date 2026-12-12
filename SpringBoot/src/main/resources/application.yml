@@ -24,6 +24,7 @@ mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
 knowledge:
+  agent-url: ${PYTHON_AGENT_URL:}
   ocr:
     command: ${OCR_COMMAND:}
     languages: ${OCR_LANGUAGES:chi_sim+eng}

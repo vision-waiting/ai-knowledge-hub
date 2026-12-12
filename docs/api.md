@@ -95,7 +95,7 @@ Accept: text/event-stream
 | `POST /api/knowledge-bases/{kb}/retrieval/evaluate` | `{topK,cases:[{question,expectedDocumentIds}]}`；1～30 条，空来源表示应拒答 |
 | `GET /api/knowledge-bases/{kb}/insights?days=30` | 管理者读取问答质量汇总与匿名知识缺口；days 为 1～180 |
 | `GET /api/knowledge-bases/{kb}/retrieval/runs` | 管理者读取该知识库最近 20 次评测记录 |
-| `GET/POST /api/knowledge-bases/{kb}/web-sources` | 读取网页来源或提交 `{url}` 导入 |
+| `GET/POST /api/knowledge-bases/{kb}/web-sources` | 按来源 ID 降序读取，`limit` 为 1–100（默认 100），`beforeId` 只返回 ID 小于该值的来源；或提交 `{url}` 导入 |
 | `POST /api/knowledge-bases/{kb}/web-sources/{id}/check` | 手动检查更新 |
 | `POST /api/study/{id}/review-plan` | 从自己的学习记录创建复习计划，重复调用不重复添加 |
 | `GET /api/review?all=false` | 到期卡片；all=true 包括将来卡片，最多 200 条 |

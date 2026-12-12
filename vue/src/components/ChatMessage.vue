@@ -41,7 +41,7 @@ function openInlineCitation(event: MouseEvent) {
 function documentName(documentId: number) {
   return props.message.citations?.find(item => item.documentId === documentId)?.documentName || `文档 #${documentId}`
 }
-const modeLabel = (mode: string) => ({ LOCAL_DEMO: '原文检索', LOCAL_MODEL: '本地模型', CLOUD_API: '云端 API', OPENAI_COMPATIBLE: 'AI 回答', INSUFFICIENT_CONTEXT: '资料不足', SMALL_TALK: '日常对话' }[mode] || mode)
+const modeLabel = (mode: string) => ({ PYTHON_AGENT: '知识问答 Agent', LOCAL_DEMO: '原文检索', LOCAL_MODEL: '本地模型', CLOUD_API: '云端 API', OPENAI_COMPATIBLE: 'AI 回答', INSUFFICIENT_CONTEXT: '资料不足', SMALL_TALK: '日常对话' }[mode] || mode)
 </script>
 <template>
   <div :class="['message-row', props.message.role.toLowerCase()]">

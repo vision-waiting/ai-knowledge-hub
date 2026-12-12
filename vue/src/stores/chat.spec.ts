@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useChatStore } from './chat'
 
 vi.mock('@/api/chat', () => ({
+  agentRun: vi.fn().mockResolvedValue({ state: 'SUCCEEDED', sessionId: 7, messageId: 15 }),
   streamUrl: (kb: number, question: string, session?: number, provider?: string) => `${kb}/${question}/${session || ''}${provider ? '?provider=' + provider : ''}`,
   listMessages: vi.fn().mockResolvedValue([{ role: 'ASSISTANT', content: 'saved', mode: 'LOCAL_DEMO', citations: [{ chunkId: 5 }] }]),
 }))
@@ -14,6 +15,16 @@ function response(text: string) {
 }
 
 describe('chat isolation and streaming', () => {
+  it('recovers a committed Agent reply when the stream loses its final frame', async () => {
+    const { listMessages } = await import('@/api/chat')
+    vi.mocked(listMessages).mockResolvedValueOnce([{ id: 15, role: 'ASSISTANT', content: '完整回答', mode: 'PYTHON_AGENT' }])
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response('event: message\ndata: 部分\n\n')))
+    const chat = useChatStore()
+    await chat.send(1, '问题', 'python')
+    expect(chat.messages[1]).toMatchObject({ id: 15, content: '完整回答' })
+    expect(chat.messages[1].error).toBeUndefined()
+    expect(chat.sessionId).toBe(7)
+  })
   it('sends the selected provider and retains actual model metadata', async () => {
     const chat = useChatStore()
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response('event: status\ndata: 正在排队\n\nevent: message\ndata: 答案\n\nevent: meta\ndata: {"mode":"CLOUD_API","model":"cloud-model"}\n\nevent: done\ndata: {"data":9}\n\n')))

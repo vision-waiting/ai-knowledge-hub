@@ -2,6 +2,10 @@ package com.example.knowledge.chat;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.example.knowledge.common.BusinessException;
+import com.example.knowledge.agent.PythonAgents;
+import com.example.knowledge.agent.AgentChatRuns;
+import org.springframework.dao.DuplicateKeyException;
+import java.util.UUID;
 import com.example.knowledge.common.ErrorCode;
 import com.example.knowledge.entity.AiUsageLog;
 import com.example.knowledge.entity.ChatMessage;
@@ -51,6 +55,8 @@ public class ChatService {
     private static final int RETRIEVAL_TOP_K = 5;
     private TransactionTemplate transactions;
     private ChatModelRouter models;
+    @Autowired private PythonAgents agents;
+    @Autowired private AgentChatRuns runs;
 
     @Autowired
     void setModels(ChatModelRouter models) { this.models = models; }
@@ -89,12 +95,44 @@ public class ChatService {
     public ChatAnswer answerStream(Long knowledgeBaseId, String question, JwtPrincipal user, Long sessionId,
                                   Consumer<String> onChunk, BooleanSupplier cancelled, Consumer<ChatMetadata> onMetadata,
                                   String provider, Consumer<String> onStatus) {
+        return answerStream(knowledgeBaseId, question, user, sessionId, onChunk, cancelled, onMetadata, provider, onStatus, null);
+    }
+
+    public ChatAnswer answerStream(Long knowledgeBaseId, String question, JwtPrincipal user, Long sessionId,
+                                  Consumer<String> onChunk, BooleanSupplier cancelled, Consumer<ChatMetadata> onMetadata,
+                                  String provider, Consumer<String> onStatus, UUID requestId) {
         validate(knowledgeBaseId, question, user);
-        ChatModelRouter.Selection selected = models == null ? null : models.select(provider);
+        boolean useAgent = "python".equals(provider);
+        if (useAgent && (agents == null || !agents.enabled())) throw new BusinessException(ErrorCode.AI_UNAVAILABLE, "Python Agent 尚未配置");
+        ChatModelRouter.Selection selected = models == null || useAgent ? null : models.select(provider);
         checkCancelled(cancelled);
         String normalizedQuestion = question.trim();
-        Long actualSessionId = inTransaction(() -> ensureSession(knowledgeBaseId, normalizedQuestion, user, sessionId));
-        if (!activeSessions.add(actualSessionId)) throw new BusinessException(ErrorCode.CONFLICT, "该会话正在生成回答，请稍后重试");
+        UUID runId = useAgent ? (requestId == null ? UUID.randomUUID() : requestId) : null;
+        String fingerprint = useAgent ? runs.fingerprint(knowledgeBaseId, sessionId, normalizedQuestion) : null;
+        Long actualSessionId;
+        try {
+            actualSessionId = inTransaction(() -> {
+                Long id = ensureSession(knowledgeBaseId, normalizedQuestion, user, sessionId);
+                if (runId != null) runs.create(user.userId(), runId, id, fingerprint);
+                return id;
+            });
+        } catch (DuplicateKeyException duplicate) {
+            if (runId == null) throw duplicate;
+            var run = runs.get(user.userId(), runId);
+            if (!run.fingerprint().equals(fingerprint) || !"SUCCEEDED".equals(run.state()))
+                throw new BusinessException(ErrorCode.CONFLICT, "请求参数不同或任务尚无可回放结果：" + run.state());
+            requireSession(run.sessionId(), user);
+            var saved = messageMapper.selectById(run.messageId());
+            if (saved == null || !saved.getSessionId().equals(run.sessionId())) throw new BusinessException(ErrorCode.NOT_FOUND);
+            checkCancelled(cancelled);
+            onChunk.accept(saved.getContent());
+            onMetadata.accept(new ChatMetadata(run.sessionId(), saved.getMode(), saved.getId(), readTrace(saved.getRetrievalJson()), saved.getModel()));
+            return new ChatAnswer(run.sessionId(), saved.getContent(), saved.getMode(), readCitations(saved.getCitationsJson()));
+        }
+        if (!activeSessions.add(actualSessionId)) {
+            if (runId != null) runs.fail(user.userId(), runId, false);
+            throw new BusinessException(ErrorCode.CONFLICT, "该会话正在生成回答，请稍后重试");
+        }
         try {
             List<ChatMessage> history = messageMapper.selectList(new QueryWrapper<ChatMessage>()
                     .eq("session_id", actualSessionId).orderByDesc("id").last("limit 10"));
@@ -105,6 +143,26 @@ public class ChatService {
             inTransaction(() -> { saveMessage(actualSessionId, "USER", normalizedQuestion, null, List.of(), null); touchSession(actualSessionId); return null; });
             String smallTalkReply = SmallTalk.reply(normalizedQuestion);
             long retrievalStarted = System.nanoTime();
+            if (useAgent && smallTalkReply == null) {
+                PythonAgents.Answer result = agents.answer(runId.toString(), normalizedQuestion, rewritten, conversation, query -> {
+                    permissionService.requireKnowledgeBaseAccess(knowledgeBaseId, user, false);
+                    return retriever.retrieve(knowledgeBaseId, query, RETRIEVAL_TOP_K);
+                }, cancelled, onStatus);
+                permissionService.requireKnowledgeBaseAccess(knowledgeBaseId, user, false);
+                boolean sufficient = !result.sources().isEmpty();
+                String mode = sufficient ? PythonAgents.MODE : "INSUFFICIENT_CONTEXT";
+                var trace = RetrievalTrace.of(result.query(), RETRIEVAL_TOP_K, result.retrieval(), result.searchMs());
+                var citations = IntStream.range(0, result.sources().size())
+                        .mapToObj(i -> citationBuilder.build(result.sources().get(i).chunk(), i + 1)).toList();
+                var paragraphs = sufficient ? result.paragraphs() : List.of(AiService.INSUFFICIENT_CONTEXT);
+                recordAiUsage(user, PythonAgents.MODE, result.model(), (System.nanoTime() - retrievalStarted) / 1_000_000, true, null);
+                for (int i = 0; i < paragraphs.size(); i++) {
+                    checkCancelled(cancelled);
+                    onChunk.accept((i == 0 ? "" : "\n\n") + paragraphs.get(i));
+                }
+                return finishAnswer(actualSessionId, user, String.join("\n\n", paragraphs), mode, citations, trace,
+                        result.model(), cancelled, onMetadata, runId);
+            }
             RetrievalResult retrieval = smallTalkReply == null
                     ? retriever.retrieve(knowledgeBaseId, rewritten, RETRIEVAL_TOP_K) : new RetrievalResult(List.of(), false);
             RetrievalTrace trace = smallTalkReply == null
@@ -153,16 +211,34 @@ public class ChatService {
                 citations = IntStream.range(0, Math.min(5, retrieval.items().size()))
                         .mapToObj(index -> citationBuilder.build(retrieval.items().get(index).chunk(), index + 1)).toList();
             }
-            checkCancelled(cancelled);
-            Long savedAnswerId = inTransaction(() -> {
-                requireSession(actualSessionId, user);
-                Long messageId = saveMessage(actualSessionId, "ASSISTANT", answer, mode, citations, trace, model);
-                touchSession(actualSessionId);
-                return messageId;
-            });
-            onMetadata.accept(new ChatMetadata(actualSessionId, mode, savedAnswerId, trace, model));
-            return new ChatAnswer(actualSessionId, answer, mode, citations);
+            return finishAnswer(actualSessionId, user, answer, mode, citations, trace, model, cancelled, onMetadata, runId);
+        } catch (RuntimeException problem) {
+            if (runId != null) runs.fail(user.userId(), runId, cancelled.getAsBoolean() || problem instanceof CancellationException);
+            throw problem;
         } finally { activeSessions.remove(actualSessionId); }
+    }
+
+    private ChatAnswer finishAnswer(Long actualSessionId, JwtPrincipal user, String answer, String mode,
+                                    List<Citation> citations, RetrievalTrace trace, String model,
+                                    BooleanSupplier cancelled, Consumer<ChatMetadata> onMetadata, UUID runId) {
+        checkCancelled(cancelled);
+        Long savedAnswerId = inTransaction(() -> {
+            requireSession(actualSessionId, user);
+            Long messageId = saveMessage(actualSessionId, "ASSISTANT", answer, mode, citations, trace, model);
+            if (runId != null) runs.complete(user.userId(), runId, messageId);
+            touchSession(actualSessionId);
+            return messageId;
+        });
+        onMetadata.accept(new ChatMetadata(actualSessionId, mode, savedAnswerId, trace, model));
+        return new ChatAnswer(actualSessionId, answer, mode, citations);
+    }
+
+    public record RunStatus(String state, long sessionId, Long messageId) {}
+    public RunStatus runStatus(UUID id, JwtPrincipal user) {
+        var run = runs.get(user.userId(), id);
+        var session = requireSession(run.sessionId(), user);
+        permissionService.requireKnowledgeBaseAccess(session.getKnowledgeBaseId(), user, false);
+        return new RunStatus(run.state(), run.sessionId(), run.messageId());
     }
 
     public void validate(Long knowledgeBaseId, String question, JwtPrincipal user) {
