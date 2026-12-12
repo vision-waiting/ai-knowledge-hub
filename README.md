@@ -86,6 +86,8 @@ flowchart LR
 
 ### 本地运行 Python Agent
 
+升级已有部署时，请先更新并重启 Python Agent，再更新后端和前端。新版文档对比需要 Python 返回各片段的实际阅读长度，新版问答页面使用 POST 和 JSON 格式的 SSE 片段。旧客户端仍可使用 GET。数据库会在启动时增量升级，建议先备份。未启用 Qdrant 的旧资料在首次查询时会分批补算向量，可能需要额外时间。详见 [API 参考](docs/api.md) 和 [数据库说明](docs/database.md)。
+
 问答页的「知识问答 Agent」和分析页的「文档对比」共用一个 Python 服务。需要 Python 3.11 或更高版本，以及可用的 Ollama 模型。以下命令在项目根目录运行，使用本项目的本地模型 `qwen3.5:4b`。Ollama 的安装与模型获取见[本地 AI 配置](docs/local-ai.md)。
 
 ```powershell

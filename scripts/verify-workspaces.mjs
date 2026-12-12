@@ -17,8 +17,10 @@ const workspaces = JSON.parse(await readFile(new URL('../output/workspaces.json'
 const report = []
 for (const entry of workspaces) {
   const started = Date.now()
-  const query = new URLSearchParams({ knowledgeBaseId: String(entry.id), question: entry.question })
-  const response = await fetch(`${base}/chat/stream?${query}`, { headers, signal: AbortSignal.timeout(130_000) })
+  const response = await fetch(`${base}/chat/stream`, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ knowledgeBaseId: entry.id, question: entry.question }), signal: AbortSignal.timeout(130_000),
+  })
   assert.equal(response.status, 200)
   const stream = await response.text()
   assert.ok(!stream.includes('event:error'), stream.slice(-600))

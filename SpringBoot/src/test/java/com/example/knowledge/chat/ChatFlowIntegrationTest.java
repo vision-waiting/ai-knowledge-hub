@@ -29,6 +29,26 @@ class ChatFlowIntegrationTest {
     @Autowired JwtTokenProvider tokens;
     @Autowired ObjectMapper json;
 
+    @Test void postStreamsJsonFragmentsAndAcceptsFourThousandChineseCharacters() throws Exception {
+        SysUser user = new SysUser(); user.setUsername(UUID.randomUUID().toString()); user.setPassword("test");
+        user.setStatus(1); user.setRole("USER"); users.insert(user);
+        KnowledgeBase kb = new KnowledgeBase(); kb.setName("Long chat"); kb.setOwnerId(user.getId()); kb.setStatus(1); knowledgeBases.insert(kb);
+        String bearer = "Bearer " + tokens.createToken(user);
+        String question = "问".repeat(4000);
+        var result = mvc.perform(post("/api/chat/stream").header("Authorization", bearer)
+                .contentType("application/json").content(json.writeValueAsBytes(java.util.Map.of(
+                        "knowledgeBaseId", kb.getId(), "question", question))))
+                .andExpect(request().asyncStarted()).andReturn();
+        result.getAsyncResult(10000);
+        String wire = mvc.perform(asyncDispatch(result)).andExpect(status().isOk()).andReturn()
+                .getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(wire.contains("event:message\ndata:{\"text\":"));
+        assertTrue(wire.contains("event:done"));
+        long session = json.readTree(wire.split("event:meta\ndata:")[1].split("\n")[0]).path("sessionId").asLong();
+        mvc.perform(get("/api/chat/sessions/{id}/messages", session).header("Authorization", bearer))
+                .andExpect(jsonPath("$.data[0].content").value(question));
+    }
+
     @Test
     void streamsPersistsContinuesAndDeletesOwnedSessionWithCitations() throws Exception {
         SysUser user = new SysUser(); user.setUsername("chat-" + UUID.randomUUID()); user.setPassword("test");

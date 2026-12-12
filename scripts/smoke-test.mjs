@@ -42,10 +42,11 @@ try {
   const foreign = await fetch(`${base}/documents/${document.id}/chunks`)
   assert.equal(foreign.status, 401)
   async function chat(question, sessionId) {
-    const query = new URLSearchParams({ knowledgeBaseId: String(knowledge.id), question })
-    if (sessionId) query.set('sessionId', String(sessionId))
     const started = Date.now()
-    const response = await fetch(`${base}/chat/stream?${query}`, { headers, signal: AbortSignal.timeout(130_000) })
+    const response = await fetch(`${base}/chat/stream`, {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ knowledgeBaseId: knowledge.id, question, sessionId }), signal: AbortSignal.timeout(130_000),
+    })
     assert.equal(response.status, 200)
     const reader = response.body.getReader(); const decoder = new TextDecoder(); let text = ''; let firstToken
     while (true) {
@@ -62,6 +63,8 @@ try {
   const answer = await chat('Spring Boot 自动配置根据哪些条件生效？')
   assert.ok(answer.text.includes('event:citation'))
   const history = await request(`/chat/sessions/${answer.sessionId}/messages`)
+  const streamed = [...answer.text.matchAll(/event:message\r?\ndata:(.*)/g)].map(match => JSON.parse(match[1]).text).join('')
+  assert.equal(streamed, history[1].content, 'Streamed text must match the saved reply')
   assert.equal(history.length, 2); assert.ok(history[1].citations.length); assert.equal(history[1].mode, models.defaultProvider === 'local' ? 'LOCAL_MODEL' : state.llmMode)
   assert.equal(history[1].model, models.options.find(option => option.id === models.defaultProvider).model || null)
   console.log('Answer:', JSON.stringify({ firstTokenMs: answer.firstToken, totalMs: answer.total, citations: history[1].citations.length, mode: history[1].mode }))

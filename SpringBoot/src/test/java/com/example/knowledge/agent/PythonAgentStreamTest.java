@@ -14,6 +14,11 @@ class PythonAgentStreamTest {
 
     @AfterEach void close() { client.close(); }
 
+    @Test void exhaustedQueueBudgetStopsBeforeRetrieval() {
+        assertThrows(BusinessException.class, () -> client.answer("one", "question", "query", java.util.List.of(),
+                query -> fail("expired requests must not start retrieval"), () -> false, ignored -> {}, System.nanoTime() - 1));
+    }
+
     @Test void resultWithoutDoneCannotBeCommitted() {
         assertThrows(BusinessException.class, () -> read(RESULT));
     }

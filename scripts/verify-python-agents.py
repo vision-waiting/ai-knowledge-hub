@@ -1,5 +1,6 @@
 """Exercise both agents through a running Java server using an isolated test account."""
 import argparse
+import json
 import secrets
 import time
 import uuid
@@ -42,10 +43,15 @@ def verify(base):
                           "requestId": request_id or str(uuid.uuid4())}
                 if session:
                     params["sessionId"] = session
-                frames = client.get("chat/stream", params=params).raise_for_status().text
+                frames = client.post("chat/stream", json=params, timeout=245).raise_for_status().text
                 assert "event:done" in frames and "event:error" not in frames, frames
+                blocks = frames.replace("\r\n", "\n").split("\n\n")
+                fragments = [json.loads(block.split("data:", 1)[1])["text"] for block in blocks
+                             if block.startswith("event:message\n")]
                 sid = data("GET", "chat/sessions")[0]["id"]
-                return sid, data("GET", f"chat/sessions/{sid}/messages")
+                history = data("GET", f"chat/sessions/{sid}/messages")
+                assert "".join(fragments) == history[-1]["content"], "Stream and saved answer differ"
+                return sid, history
 
             first_id = str(uuid.uuid4())
             question = "新规范规定蓝桥项目的备份保留期限是多少天？"
@@ -70,7 +76,10 @@ def verify(base):
                 ["旧规范", "新规范", "值班手册", "7", "30", "[1]", "[2]", "未找到"]), content
             assert content.count("## ") == 1 and content.startswith("## 备份保留期限"), content
             assert "未找到" in content.split("**值班手册.txt**")[1] and "周五" not in content, content
-            assert data("GET", home + "/analysis")[0]["content"] == content
+            saved_result = data("GET", home + "/analysis")[0]
+            assert saved_result["content"] == content
+            assert saved_result["sources"] == result["sources"] and saved_result["sourceNotice"] == result["sourceNotice"]
+            assert all(0 < s["includedCharacters"] <= s["totalCharacters"] for s in result["sources"])
             print("三份资料对比及历史回读", content, sep="\n")
         finally:
             data("DELETE", home)

@@ -31,8 +31,30 @@ public class SchemaMigration implements InitializingBean {
         addColumn("document", "version_number", "INT NOT NULL DEFAULT 1");
         addColumn("document", "deleted_at", "TIMESTAMP");
         addColumn("document", "deleted_status", "VARCHAR(20)");
+        addColumn("document_chunk", "local_vector", "LONGBLOB");
+        addColumn("document", "web_content_hash", "VARCHAR(64)");
+        addColumn("document", "web_title", "VARCHAR(200)");
         addColumn("knowledge_base", "shared", "BOOLEAN NOT NULL DEFAULT FALSE");
         addColumn("knowledge_content", "version", "INT NOT NULL DEFAULT 1");
+        // Earlier imports moved the link before indexing. Preserve the candidate's metadata for a retry.
+        var broken = jdbc.queryForList("""
+            SELECT w.id,w.document_id,w.content_hash,w.title,live.id AS live_id,
+                   live.web_content_hash AS live_hash,live.web_title AS live_title,live.file_name
+            FROM web_source w JOIN document candidate ON candidate.id=w.document_id
+            JOIN document live ON live.knowledge_base_id=w.knowledge_base_id AND live.status='SUCCESS'
+              AND COALESCE(live.version_root_id,live.id)=candidate.version_root_id
+            WHERE candidate.knowledge_base_id=w.knowledge_base_id
+              AND candidate.status NOT IN ('SUCCESS','ARCHIVED')
+            """);
+        for (var row : broken) {
+            jdbc.update("UPDATE document SET web_content_hash=?,web_title=? WHERE id=?",
+                    row.get("content_hash"), row.get("title"), row.get("document_id"));
+            String name = row.get("file_name").toString().replaceFirst("(?i)\\.txt$", "");
+            jdbc.update("UPDATE web_source SET document_id=?,content_hash=?,title=? WHERE id=? AND document_id=?",
+                    row.get("live_id"), java.util.Objects.toString(row.get("live_hash"), ""),
+                    java.util.Objects.toString(row.get("live_title"), name.substring(0, Math.min(180, name.length()))),
+                    row.get("id"), row.get("document_id"));
+        }
         jdbc.update("""
             UPDATE web_source SET document_id = COALESCE((
                 SELECT MIN(live.id) FROM document old_doc JOIN document live

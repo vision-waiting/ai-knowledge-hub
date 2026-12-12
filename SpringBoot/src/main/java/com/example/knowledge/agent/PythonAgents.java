@@ -28,9 +28,12 @@ import java.util.stream.IntStream;
 @Component
 public class PythonAgents {
     public static final String MODE = "PYTHON_AGENT";
+    private static final long CALL_LIMIT_MS = 110_000;
+    public static final long QA_BUDGET_MS = 2 * CALL_LIMIT_MS + 10_000;
     private final String baseUrl;
     private final ObjectMapper json;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(3)).build();
     private final ScheduledExecutorService deadlines = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("agent-deadlines-", 0).factory());
 
@@ -46,11 +49,12 @@ public class PythonAgents {
     private record Evidence(int index, Long document, String text) {}
 
     public Answer answer(String runId, String question, String initialQuery, List<ConversationMessage> history,
-                         Function<String, RetrievalResult> search, BooleanSupplier cancelled, Consumer<String> status) {
+                         Function<String, RetrievalResult> search, BooleanSupplier cancelled, Consumer<String> status, long deadline) {
         String query = initialQuery;
         long searchNanos = 0;
         for (int attempt = 0; attempt <= 1; attempt++) {
             checkCancelled(cancelled);
+            remainingMs(deadline);
             status.accept(attempt == 0 ? "知识问答 Agent 正在核查资料" : "知识问答 Agent 正在补查缺失证据");
             long start = System.nanoTime();
             RetrievalResult retrieval = search.apply(query);
@@ -62,7 +66,7 @@ public class PythonAgents {
                     "sources", evidence(chunks)), () -> {
                         checkCancelled(cancelled);
                         status.accept("知识问答 Agent 正在核对原文依据");
-                    });
+                    }, deadline);
             checkCancelled(cancelled);
             String model = requiredText(result, "model");
             switch (requiredText(result, "action")) {
@@ -90,11 +94,31 @@ public class PythonAgents {
         throw invalid();
     }
 
-    public String compare(String focus, List<RetrievedChunk> chunks, List<SourceCoverage> sources) {
+    public record Comparison(String content, List<SourceCoverage> coverage) {}
+
+    public Comparison compare(String focus, List<RetrievedChunk> chunks, List<SourceCoverage> sources) {
         Map<Long, String> documents = new LinkedHashMap<>();
         sources.forEach(s -> documents.put(s.documentId(), s.fileName()));
         JsonNode result = call("compare", UUID.randomUUID().toString(), Map.of("focus", focus, "sources",
-                evidence(chunks), "documents", documents), () -> {});
+                evidence(chunks), "documents", documents), () -> {}, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CALL_LIMIT_MS));
+        JsonNode lengths = array(result, "readLengths");
+        if (lengths.size() != chunks.size()) throw invalid();
+        Map<Long, IntSummaryStatistics> read = new HashMap<>();
+        for (int i = 0; i < chunks.size(); i++) {
+            var chunk = chunks.get(i).chunk();
+            var length = lengths.get(i);
+            if (!length.isInt() || length.intValue() < 0 || length.intValue() > chunk.getContent().length()) throw invalid();
+            int n = length.intValue();
+            if (n == 0) continue;
+            if (Character.isHighSurrogate(chunk.getContent().charAt(n - 1))) throw invalid();
+            read.computeIfAbsent(chunk.getDocumentId(), ignored -> new IntSummaryStatistics()).accept(n);
+        }
+        List<SourceCoverage> coverage = sources.stream().map(source -> {
+            var stats = read.get(source.documentId());
+            if (stats == null) throw invalid();
+            return new SourceCoverage(source.documentId(), source.fileName(), (int) stats.getCount(),
+                    source.totalChunks(), (int) stats.getSum(), source.totalCharacters());
+        }).toList();
         StringBuilder content = new StringBuilder();
         for (JsonNode row : array(result, "rows")) {
             content.append("## ").append(requiredText(row, "label")).append("\n");
@@ -106,7 +130,9 @@ public class PythonAgents {
                 JsonNode claims = array(cell, "claims");
                 if (claims.isEmpty()) content.append("在本次核查的片段中未找到依据。\n");
                 for (JsonNode claim : claims) {
-                    checkedSource(claim, chunks, doc);
+                    var hit = checkedSource(claim, chunks, doc);
+                    int length = lengths.get(claim.get("index").intValue() - 1).intValue();
+                    if (!hit.chunk().getContent().substring(0, length).contains(requiredText(claim, "quote"))) throw invalid();
                     content.append("- ").append(requiredText(claim, "statement")).append(" [")
                             .append(claim.get("index").intValue()).append("]　原文：")
                             .append(requiredText(claim, "quote")).append("\n");
@@ -116,7 +142,7 @@ public class PythonAgents {
             content.append("\n");
         }
         if (content.isEmpty()) throw invalid();
-        return content.toString().strip();
+        return new Comparison(content.toString().strip(), coverage);
     }
 
     private static List<Evidence> evidence(List<RetrievedChunk> chunks) {
@@ -135,22 +161,30 @@ public class PythonAgents {
         return hit;
     }
 
-    private JsonNode call(String endpoint, String runId, Map<String, Object> fields, Runnable onProgress) {
+    private static long remainingMs(long deadline) {
+        long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+        if (remaining <= 0) throw new BusinessException(ErrorCode.AI_UNAVAILABLE, "Agent 处理超时，请稍后重试");
+        return remaining;
+    }
+
+    private JsonNode call(String endpoint, String runId, Map<String, Object> fields, Runnable onProgress, long deadline) {
         if (!enabled()) throw new BusinessException(ErrorCode.AI_UNAVAILABLE, "Python Agent 尚未配置");
         Map<String, Object> payload = new LinkedHashMap<>(fields);
         payload.put("runId", runId);
+        long callDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.min(CALL_LIMIT_MS, remainingMs(deadline)));
+        payload.put("timeoutMs", Math.max(1, remainingMs(callDeadline) - 5_000));
         try {
-            var request = HttpRequest.newBuilder(URI.create(baseUrl + "/v1/" + endpoint)).timeout(Duration.ofSeconds(110))
+            var request = HttpRequest.newBuilder(URI.create(baseUrl + "/v1/" + endpoint)).timeout(Duration.ofMillis(remainingMs(callDeadline)))
                     .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload))).build();
             var response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
             try (var stream = response.body()) {
                 if (response.statusCode() != 200) throw invalid();
-                var deadline = deadlines.schedule(() -> {
+                var closeStream = deadlines.schedule(() -> {
                     try { stream.close(); } catch (IOException ignored) {}
-                }, 110, TimeUnit.SECONDS);
+                }, remainingMs(callDeadline), TimeUnit.MILLISECONDS);
                 try {
                     return readFrames(new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8)), runId, onProgress);
-                } finally { deadline.cancel(false); }
+                } finally { closeStream.cancel(false); }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

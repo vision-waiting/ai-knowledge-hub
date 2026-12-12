@@ -21,10 +21,13 @@ const save = () => writeFile(new URL('../.runtime/dual-model-acceptance.json', i
 const knowledge = await api('/knowledge-bases', 'POST', { name: `双模型验收 ${Date.now()}`, description: 'Temporary public project manuals; created by verify-dual-model.mjs' })
 const sessions = new Map()
 async function chat(test, provider) {
-  const query = new URLSearchParams({ knowledgeBaseId: String(knowledge.id), question: test.question, provider })
-  if (test.followup) query.set('sessionId', String(sessions.get(test.followup)))
+  const sessionId = test.followup ? sessions.get(test.followup) : undefined
   const started = Date.now()
-  const response = await fetch(`${base}/chat/stream?${query}`, { headers, signal: AbortSignal.timeout(130_000) })
+  const response = await fetch(`${base}/chat/stream`, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ knowledgeBaseId: knowledge.id, question: test.question, provider, sessionId }),
+    signal: AbortSignal.timeout(130_000),
+  })
   const reader = response.body.getReader(), decoder = new TextDecoder()
   let raw = '', firstTokenMs
   while (true) {
@@ -45,6 +48,7 @@ async function chat(test, provider) {
   sessions.set(test.id, meta.sessionId)
   const history = await api(`/chat/sessions/${meta.sessionId}/messages`)
   const answer = history.at(-1)
+  assert.equal(events.filter(e => e.event === 'message').map(e => JSON.parse(e.data).text).join(''), answer.content)
   assert.equal(answer.model, meta.model)
   let error
   try {

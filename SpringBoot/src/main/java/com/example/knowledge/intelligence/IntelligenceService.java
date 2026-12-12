@@ -37,7 +37,7 @@ public class IntelligenceService {
         this.jdbc = jdbc; this.json = json; this.permissions = permissions;
         this.documents = documents; this.chunks = chunks; this.generator = generator;
     }
-    record Sources(List<RetrievedChunk> context, List<SourceCoverage> coverage, String notice) {}
+    record Sources(List<RetrievedChunk> context, List<SourceCoverage> coverage) {}
 
     public Analysis analyze(Long kb, AnalysisRequest request, JwtPrincipal user) {
         if (request == null || !("SUMMARY".equals(request.type()) || "COMPARE".equals(request.type()))) throw bad("分析类型不合法");
@@ -51,7 +51,7 @@ public class IntelligenceService {
         String title = ("COMPARE".equals(request.type()) ? "文档对比 · " : "文档摘要 · ") + source.coverage().size() + " 份资料";
         long id = insert("INSERT INTO document_analysis (user_id,knowledge_base_id,analysis_type,title,content,mode,focus,document_ids_json,sources_json,source_notice) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 user.userId(), kb, request.type(), title, generated.content(), generated.mode(), focus,
-                encode(request.documentIds()), encode(source.coverage()), source.notice());
+                encode(request.documentIds()), encode(generated.coverage()), notice(generated.coverage()));
         return analysisRow(owned("document_analysis", id, user));
     }
 
@@ -72,7 +72,7 @@ public class IntelligenceService {
         if (title.length() > 190) title = title.substring(0, 190);
         long id = insert("INSERT INTO study_session (user_id,knowledge_base_id,title,mode,document_ids_json,sources_json,source_notice,cards_json,questions_json) VALUES (?,?,?,?,?,?,?,?,?)",
                 user.userId(), kb, title, generated.mode(), encode(request.documentIds()), encode(source.coverage()),
-                source.notice(), encode(generated.cards()), encode(generated.questions()));
+                notice(source.coverage()), encode(generated.cards()), encode(generated.questions()));
         return studyRow(owned("study_session", id, user));
     }
 
@@ -195,12 +195,14 @@ public class IntelligenceService {
             }
             coverage.add(new SourceCoverage(ids.get(i), docs.get(i).getFileName(), included, original.size(), budget[i] - remaining, totals[i]));
         }
-        int total = Arrays.stream(totals).sum();
+        return new Sources(context, coverage);
+    }
+
+    private static String notice(List<SourceCoverage> coverage) {
+        int total = coverage.stream().mapToInt(SourceCoverage::totalCharacters).sum();
         int included = coverage.stream().mapToInt(SourceCoverage::includedCharacters).sum();
-        String notice = "本次使用 " + coverage.size() + " 份文档，共 " + included + " / " + total + " 字。"
-                + (included < total ? "受 20,000 字上下文限制，已在文档之间公平分配并抽取分段正文；结果仅覆盖所选片段，不能视为全文结论。" : "已包含所选文档的全部可用正文。")
-                ;
-        return new Sources(context, coverage, notice);
+        return "本次使用 " + coverage.size() + " 份文档，共 " + included + " / " + total + " 字。"
+                + (included < total ? "结果仅覆盖本次核查的片段，不能视为全文结论。" : "已包含所选文档的全部可用正文。");
     }
 
     private static int[] allocate(int[] capacities, int remaining) {

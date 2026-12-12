@@ -35,6 +35,40 @@ class IntelligenceIntegrationTest {
     @Autowired DocumentChunkMapper chunks;
     @Autowired JwtTokenProvider tokens;
     @Autowired JdbcTemplate jdbc;
+    @Autowired IntelligenceGenerator generator;
+
+    @Test void comparisonPersistsReadCoverageInsteadOfPreparedCoverage() throws Exception {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/compare", exchange -> {
+            var request = json.readTree(exchange.getRequestBody());
+            var run = request.path("runId").asText();
+            var cells = List.of(Map.of("document", doc, "claims", List.of(Map.of("index", 1, "quote", "缓存", "statement", "缓存"))),
+                    Map.of("document", second, "claims", List.of()));
+            var payload = Map.of("readLengths", List.of(2, 3), "rows", List.of(Map.of("label", "比较", "cells", cells)));
+            String wire = json.writeValueAsString(Map.of("runId", run, "seq", 0, "type", "result", "payload", payload))
+                    + "\n" + json.writeValueAsString(Map.of("runId", run, "seq", 1, "type", "done")) + "\n";
+            byte[] bytes = wire.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (var output = exchange.getResponseBody()) { output.write(bytes); }
+        });
+        server.start();
+        var agents = org.springframework.test.util.ReflectionTestUtils.getField(generator, "agents");
+        var oldUrl = org.springframework.test.util.ReflectionTestUtils.getField(agents, "baseUrl");
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(agents, "baseUrl", "http://127.0.0.1:" + server.getAddress().getPort());
+            String path = "/api/knowledge-bases/" + kb + "/analysis";
+            mvc.perform(post(path).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(Map.of("type", "COMPARE", "documentIds", List.of(doc, second)))))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.sources[0].includedCharacters").value(2))
+                    .andExpect(jsonPath("$.data.sources[1].includedCharacters").value(3));
+            mvc.perform(get(path).header("Authorization", "Bearer " + token))
+                    .andExpect(jsonPath("$.data[0].sourceNotice").value(org.hamcrest.Matchers.containsString("5 / ")))
+                    .andExpect(jsonPath("$.data[0].sourceNotice").value(org.hamcrest.Matchers.containsString("不能视为全文结论")));
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(agents, "baseUrl", oldUrl);
+            server.stop(0);
+        }
+    }
     String token, otherToken;
     Long kb, doc, second;
 

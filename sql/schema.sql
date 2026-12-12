@@ -108,6 +108,8 @@ CREATE TABLE IF NOT EXISTS document (
     version_number INT NOT NULL DEFAULT 1,
     deleted_at TIMESTAMP,
     deleted_status VARCHAR(20),
+    web_content_hash VARCHAR(64),
+    web_title VARCHAR(200),
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_doc_kb (knowledge_base_id),
@@ -123,6 +125,7 @@ CREATE TABLE IF NOT EXISTS document_chunk (
     page_number INT,
     token_count INT,
     vector_id VARCHAR(100),
+    local_vector LONGBLOB,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_chunk_kb (knowledge_base_id),
     INDEX idx_chunk_doc (document_id)

@@ -35,21 +35,26 @@ Content-Type: multipart/form-data
 文件字段名为 `file`。HTTP 202 仅表示任务已接收；轮询 `GET /api/documents/{id}`，直到 `status` 为 `SUCCESS` 或 `FAILED`。
 
 ```http
-GET /api/chat/stream?knowledgeBaseId=1&question=HashMap如何工作
+POST /api/chat/stream
+Content-Type: application/json
 Accept: text/event-stream
+
+{"knowledgeBaseId":1,"question":"HashMap 如何工作？"}
 ```
 
-可传 `sessionId` 延续本人在同一知识库中的会话。客户端使用可携带 Authorization 请求头的流式请求，按事件追加内容：
+问题最多 4000 个 UTF-16 代码单元。可在 JSON 中传入 `sessionId` 延续本人在同一知识库中的会话。客户端通过带有 Authorization 请求头的 fetch 接收事件流。
 
 | SSE 事件 | 数据与含义 |
 | --- | --- |
 | `meta` | 会话 ID、回答模式和检索信息 |
-| `message` | 答案片段，按到达顺序拼接 |
+| `message` | JSON 对象 `{"text":" world"}`。按顺序拼接 text 原值，保留空格、缩进和换行 |
 | `citation` | 文档、页码、片段 ID 与摘录 |
 | `done` | 统一 Result 包装的会话 ID，表示正常完成 |
 | `error` | 错误说明，表示本次问答失败 |
 
-事件以空行分隔，以冒号开头的注释行不属于答案。网络读取可能拆开事件或 UTF-8 字符，应缓存不完整事件并使用流式解码；连接断开但未收到终止事件时不能认定回答完整。
+事件以空行分隔，以冒号开头的注释行不属于答案。网络读取可能拆开事件或 UTF-8 字符，应缓存不完整事件并使用流式解码。连接断开但未收到终止事件时不能认定回答完整。旧版 GET 接口保留纯文本片段和查询参数，仍受请求行长度限制。
+
+选择 `provider=python` 时建议同时传入 UUID 格式的 `requestId`。连接中断后可从 `GET /api/chat/agent-runs/{requestId}` 查询运行状态。Java 从收到请求开始为排队、检索和最多两轮推理预留共 230 秒，SSE 在 235 秒超时。每次调用 Python 最长 110 秒，推理最多 105 秒，并随剩余时间缩短。其他问答模式的 SSE 超时仍为 120 秒。
 
 ## 知识库可见性与管理权限
 
@@ -104,7 +109,7 @@ Accept: text/event-stream
 
 ## 问答质量与可追溯
 
-- `GET /api/chat/stream`（流式问答）的 `meta` 事件与 `GET /api/chat/sessions/{id}/messages` 均返回 `retrieval` 字段：`{rewrittenQuery, topK, sufficient, latencyMs, chunks:[{chunkId, documentId, pageNumber, vectorScore, keywordScore, hybridScore}]}`。日常对话（SMALL_TALK）没有该字段。它记录实际送入回答的片段，便于解释「为什么这样回答」。
+- `POST /api/chat/stream`（流式问答）的 `meta` 事件与 `GET /api/chat/sessions/{id}/messages` 均返回 `retrieval` 字段：`{rewrittenQuery, topK, sufficient, latencyMs, chunks:[{chunkId, documentId, pageNumber, vectorScore, keywordScore, hybridScore}]}`。日常对话（SMALL_TALK）没有该字段。它记录实际送入回答的片段，便于解释「为什么这样回答」。
 - `GET /api/knowledge-bases/{kb}/insights` 返回 `{days, answeredCount, insufficientCount, helpfulCount, notHelpfulCount, openIssueCount, resolvedIssueCount, gaps:[{question, askCount, userCount, lastAskedAt}], hiddenGapCount}`。`gaps` 只包含**至少两名不同用户**提问过的「资料不足」问题，不返回提问者身份；只被单个用户提问过的数量记入 `hiddenGapCount`。需要管理者权限。
 - `POST /api/knowledge-bases/{kb}/retrieval/evaluate` 的结果会写入 `retrieval_evaluation_run` 表，响应新增 `id`、`datasetHash`（评测集内容哈希，相同即同一套标注问题）、`createdAt`。`GET .../retrieval/runs` 返回同样的汇总字段，用于比较不同时间的检索质量。
 - `GET /api/dashboard/recent` 返回 `{sessions, documents, failedDocuments, dueReviewCount}`，只包含当前用户可访问的知识库；`sessions` 为本人会话。
@@ -114,7 +119,7 @@ Accept: text/event-stream
 
 认证后的 `GET /api/system/chat-models` 返回 `{ defaultProvider, options: [{ id, label, model, configured }] }`，不返回密钥或服务地址。`configured` 仅表示配置齐全，不是健康检查。
 
-`GET /api/chat/stream` 新增可选参数 `provider=local|cloud`；缺省使用默认服务。未启用本地模式的旧部署使用 `provider=default`，保持原默认模型。非法来源、云端未配置直接报错，不回退。嵌入和检索配置保持共享。
+`POST /api/chat/stream` 支持可选字段 `provider`，可选值包括 `local`、`cloud` 和 `python`；缺省使用默认服务。未启用本地模式的旧部署使用 `provider=default`，保持原默认模型。非法来源、云端未配置直接报错，不回退。嵌入和检索配置保持共享。
 
 SSE 新增 `status` 文本事件用于排队/准备提示。完成时的 `meta` 新增可空 `model` 字段，消息历史也返回该字段。生成模式为 `LOCAL_MODEL` 或 `CLOUD_API`；旧 `LOCAL_DEMO` / `OPENAI_COMPATIBLE`、`SMALL_TALK`、`INSUFFICIENT_CONTEXT` 仍兼容。流中的错误保持 `error` 事件；HTTP 402 上游错误转为安全的余额不足提示，不透传原始错误正文。
 

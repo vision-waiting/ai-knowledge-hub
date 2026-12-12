@@ -37,8 +37,13 @@ import java.util.*;
    if("FAILED".equals(current.status())){
     if(!hash.equals(old.get("content_hash")))throw new BusinessException(ErrorCode.CONFLICT,"上次导入失败，请先在文档页重新索引后再检查更新");
     document=documents.reindex(docId,user);
-   }else document=documents.uploadVersion(docId,new TextFile(page.title(),text),user);
-   jdbc.update("UPDATE web_source SET document_id=?,content_hash=?,title=?,checked_at=CURRENT_TIMESTAMP WHERE id=?",document.id(),hash,title(page.title()),id);
+   } else {
+    document = documents.uploadVersion(docId, new TextFile(page.title(), text), user);
+    // Keep the published URL and hash on the working version until activation succeeds.
+    jdbc.update("UPDATE document SET web_content_hash=?,web_title=? WHERE id=?", hash, title(page.title()), document.id());
+   }
+   jdbc.update("UPDATE web_source SET checked_at=CURRENT_TIMESTAMP WHERE id=?", id);
+   return new Source(id, url, title(page.title()), document.id(), document.status(), find(kb,id).checkedAt());
   }else{
    document=documents.upload(kb,new TextFile(page.title(),text),user);var key=new GeneratedKeyHolder();long docId=document.id();
    jdbc.update(c->{var s=c.prepareStatement("INSERT INTO web_source(knowledge_base_id,url,url_hash,title,document_id,content_hash) VALUES (?,?,?,?,?,?)",new String[]{"id"});s.setLong(1,kb);s.setString(2,url);s.setString(3,hash(url));s.setString(4,title(page.title()));s.setLong(5,docId);s.setString(6,hash);return s;},key);id=key.getKey().longValue();

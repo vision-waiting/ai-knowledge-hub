@@ -33,8 +33,13 @@ public class DocumentVersionActivation {
                     .set("status", "ARCHIVED").set("updated_at", java.time.LocalDateTime.now()));
             if (archived != 1) throw new BusinessException(ErrorCode.CONFLICT, "原版本已不再是当前版本");
             // Publish the source pointer in the same transaction as the new current version.
-            jdbc.update("UPDATE web_source SET document_id=? WHERE knowledge_base_id=? AND document_id=?",
-                    document.getId(), document.getKnowledgeBaseId(), document.getPreviousVersionId());
+            jdbc.update("""
+                    UPDATE web_source SET document_id=?,
+                        content_hash=COALESCE((SELECT web_content_hash FROM document WHERE id=?),content_hash),
+                        title=COALESCE((SELECT web_title FROM document WHERE id=?),title)
+                    WHERE knowledge_base_id=? AND document_id=?
+                    """, document.getId(), document.getId(), document.getId(),
+                    document.getKnowledgeBaseId(), document.getPreviousVersionId());
         }
         documents.update(null, new UpdateWrapper<Document>().eq("id", document.getId()).set("status", "SUCCESS")
                 .set("error_message", null).set("updated_at", java.time.LocalDateTime.now()));

@@ -33,7 +33,7 @@ public class AgentChatRuns {
     public Run get(long user, UUID id) {
         // A crashed worker may leave a row running beyond the outer SSE deadline.
         jdbc.update("UPDATE agent_chat_run SET state='INTERRUPTED' WHERE user_id=? AND request_id=? AND state='RUNNING' AND created_at<?",
-                user, id.toString(), Timestamp.from(Instant.now().minusSeconds(180)));
+                user, id.toString(), Timestamp.from(Instant.now().minusMillis(PythonAgents.QA_BUDGET_MS + 60_000)));
         return jdbc.query("SELECT fingerprint, session_id, state, message_id FROM agent_chat_run WHERE user_id=? AND request_id=?",
                 (rs, i) -> new Run(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getObject(4, Long.class)),
                 user, id.toString()).stream().findFirst().orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));

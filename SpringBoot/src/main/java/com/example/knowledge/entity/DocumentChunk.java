@@ -10,6 +10,10 @@ public class DocumentChunk {
     @TableId(type = IdType.AUTO) private Long id;
     private Long documentId; private Long knowledgeBaseId; private String content; private Integer chunkIndex;
     private Integer pageNumber; private Integer tokenCount; private String vectorId; private LocalDateTime createdAt;
+    @com.baomidou.mybatisplus.annotation.TableField(select = false)
+    private byte[] localVector;
+    public byte[] getLocalVector() { return localVector; }
+    public void setLocalVector(byte[] value) { localVector = value; }
     public Long getId(){return id;} public void setId(Long v){id=v;}
     public Long getDocumentId(){return documentId;} public void setDocumentId(Long v){documentId=v;}
     public Long getKnowledgeBaseId(){return knowledgeBaseId;} public void setKnowledgeBaseId(Long v){knowledgeBaseId=v;}

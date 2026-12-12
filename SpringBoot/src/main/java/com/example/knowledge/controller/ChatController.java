@@ -1,6 +1,7 @@
 package com.example.knowledge.controller;
 
 import com.example.knowledge.chat.ChatAnswer;
+import com.example.knowledge.agent.PythonAgents;
 import com.example.knowledge.chat.ChatService;
 import com.example.knowledge.common.Result;
 import com.example.knowledge.common.BusinessException;
@@ -12,6 +13,7 @@ import com.example.knowledge.vo.ChatSessionVO;
 import com.example.knowledge.vo.ChatMessageVO;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -43,6 +45,15 @@ public class ChatController {
             new ArrayBlockingQueue<>(32), Thread.ofPlatform().daemon().name("chat-stream-", 0).factory());
     public ChatController(ChatService service) { this.service = service; }
 
+    public record StreamRequest(Long knowledgeBaseId, String question, Long sessionId, String provider, UUID requestId) {}
+    public record Fragment(String text) {}
+
+    @PostMapping(value = "/stream", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter stream(@RequestBody StreamRequest request) {
+        return stream(request.sessionId(), request.knowledgeBaseId(), request.question(), CurrentUser.require(),
+                request.provider(), request.requestId(), true);
+    }
+
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(@RequestParam Long knowledgeBaseId, @RequestParam String question,
                              @RequestParam(required = false) Long sessionId,
@@ -60,7 +71,13 @@ public class ChatController {
     }
 
     public SseEmitter stream(Long sessionId, Long knowledgeBaseId, String question, JwtPrincipal user, String provider, UUID requestId) {
-        SseEmitter emitter = new SseEmitter(120_000L);
+        return stream(sessionId, knowledgeBaseId, question, user, provider, requestId, false);
+    }
+
+    private SseEmitter stream(Long sessionId, Long knowledgeBaseId, String question, JwtPrincipal user,
+                              String provider, UUID requestId, boolean jsonFragments) {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PythonAgents.QA_BUDGET_MS);
+        SseEmitter emitter = new SseEmitter("python".equals(provider) ? PythonAgents.QA_BUDGET_MS + 5_000L : 120_000L);
         AtomicBoolean cancelled = new AtomicBoolean(false);
         AtomicReference<Future<?>> task = new AtomicReference<>();
         Runnable cancel = () -> {
@@ -83,13 +100,10 @@ public class ChatController {
         try {
             task.set(executor.submit(() -> {
             try {
-                ChatAnswer answer = service.answerStream(knowledgeBaseId, question, user, sessionId, fragment -> {
-                    if (!cancelled.get()) {
-                        try { emitter.send(SseEmitter.event().name("message").data(fragment)); }
-                        catch (IOException exception) { cancelled.set(true); throw new RuntimeException(exception); }
-                    }
-                }, cancelled::get, metadata -> send(emitter, "meta", metadata, cancelled), provider,
-                        status -> send(emitter, "status", status, cancelled), requestId);
+                ChatAnswer answer = service.answerStream(knowledgeBaseId, question, user, sessionId,
+                        fragment -> send(emitter, "message", jsonFragments ? new Fragment(fragment) : fragment, cancelled),
+                        cancelled::get, metadata -> send(emitter, "meta", metadata, cancelled), provider,
+                        status -> send(emitter, "status", status, cancelled), requestId, deadline);
                 if (cancelled.get()) return;
                 for (var citation : answer.citations()) emitter.send(SseEmitter.event().name("citation").data(citation));
                 if (cancelled.get()) return;

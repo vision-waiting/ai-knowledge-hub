@@ -20,12 +20,13 @@ CREATE TABLE IF NOT EXISTS knowledge_base (
 CREATE TABLE IF NOT EXISTS document (
     id BIGINT AUTO_INCREMENT PRIMARY KEY, knowledge_base_id BIGINT NOT NULL, file_name VARCHAR(255) NOT NULL, file_path VARCHAR(500) NOT NULL,
     file_type VARCHAR(50), file_size BIGINT, page_count INT, status VARCHAR(30) NOT NULL, error_message VARCHAR(1000), summary TEXT, summary_mode VARCHAR(32),
+    web_content_hash VARCHAR(64), web_title VARCHAR(200),
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_doc_kb(knowledge_base_id), INDEX idx_doc_status(status)
 );
 CREATE TABLE IF NOT EXISTS document_chunk (
     id BIGINT AUTO_INCREMENT PRIMARY KEY, document_id BIGINT NOT NULL, knowledge_base_id BIGINT NOT NULL, content LONGTEXT NOT NULL,
-    chunk_index INT NOT NULL, page_number INT, token_count INT, vector_id VARCHAR(100), created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    chunk_index INT NOT NULL, page_number INT, token_count INT, vector_id VARCHAR(100), local_vector LONGBLOB, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_chunk_kb(knowledge_base_id), INDEX idx_chunk_doc(document_id)
 );
 CREATE TABLE IF NOT EXISTS document_tag (

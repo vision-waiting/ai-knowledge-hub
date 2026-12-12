@@ -23,6 +23,46 @@ class WebSourceIntegrationTest {
  @Autowired com.example.knowledge.mapper.DocumentMapper documents;
  @Autowired com.example.knowledge.service.DocumentService documentService;
  @Autowired com.example.knowledge.config.SchemaMigration migration;
+ @Autowired WebSourceService sources;
+ @Test void upgradeRecoversLegacyLinkToTrashedUpdate() throws Exception {
+  var u=new SysUser();u.setUsername(UUID.randomUUID().toString());u.setPassword("unused");u.setRole("USER");u.setStatus(1);users.insert(u);
+  var user=new com.example.knowledge.security.JwtPrincipal(u.getId(),u.getUsername(),u.getRole());
+  jdbc.update("INSERT INTO knowledge_base(name,owner_id) VALUES ('legacy source',?)",u.getId());
+  long kb=jdbc.queryForObject("SELECT id FROM knowledge_base WHERE owner_id=?",Long.class,u.getId());
+  String url="https://example.com/legacy";
+  var first=sources.save(kb,null,url,new PublicPageFetcher.Page(url,"Old","first text"),user);
+  jdbc.update("UPDATE document SET status='SUCCESS' WHERE id=?",first.documentId());
+  var changed=new PublicPageFetcher.Page(url,"New","second text");
+  var update=sources.save(kb,first.id(),url,changed,user);
+  jdbc.update("UPDATE document SET status='TRASHED',deleted_status='FAILED' WHERE id=?",update.documentId());
+  jdbc.update("UPDATE web_source SET document_id=?,content_hash='legacy',title='New' WHERE id=?",update.documentId(),first.id());
+  migration.afterPropertiesSet();
+  org.junit.jupiter.api.Assertions.assertEquals(first.documentId(),sources.find(kb,first.id()).documentId());
+  org.junit.jupiter.api.Assertions.assertEquals("WAITING",sources.save(kb,first.id(),url,changed,user).status());
+ }
+ @Test void failedAndTrashedUpdateLeavesPublishedSourceUsable() throws Exception {
+  var u=new SysUser();u.setUsername(UUID.randomUUID().toString());u.setPassword("unused");u.setRole("USER");u.setStatus(1);users.insert(u);
+  var user=new com.example.knowledge.security.JwtPrincipal(u.getId(),u.getUsername(),u.getRole());
+  jdbc.update("INSERT INTO knowledge_base(name,owner_id) VALUES ('publish web version',?)",u.getId());
+  long kb=jdbc.queryForObject("SELECT id FROM knowledge_base WHERE owner_id=?",Long.class,u.getId());
+  String url="https://example.com/versions";
+  var original=new PublicPageFetcher.Page(url,"Old","first text");
+  var changed=new PublicPageFetcher.Page(url,"New","new text");
+  var first=sources.save(kb,null,url,original,user);
+  jdbc.update("UPDATE document SET status='SUCCESS' WHERE id=?",first.documentId());
+  var failed=sources.save(kb,first.id(),url,changed,user);
+  jdbc.update("UPDATE document SET status='FAILED' WHERE id=?",failed.documentId());
+  documentService.delete(failed.documentId(),user);
+  org.junit.jupiter.api.Assertions.assertEquals(first.documentId(),sources.find(kb,first.id()).documentId());
+  org.junit.jupiter.api.Assertions.assertEquals("Old",sources.save(kb,first.id(),url,original,user).title());
+  var retry=sources.save(kb,null,url,changed,user);
+  org.junit.jupiter.api.Assertions.assertEquals(first.documentId(),sources.find(kb,first.id()).documentId());
+  jdbc.update("UPDATE document SET status='INDEXING' WHERE id=?",retry.documentId());
+  activation.activate(documents.selectById(retry.documentId()));
+  var published=sources.save(kb,first.id(),url,changed,user);
+  org.junit.jupiter.api.Assertions.assertEquals(retry.documentId(),published.documentId());
+  org.junit.jupiter.api.Assertions.assertEquals("New",published.title());
+ }
  @Test void checkingUpdatesStillWorksAfterDocumentReindex() throws Exception {
   var u=new SysUser();u.setUsername(UUID.randomUUID().toString());u.setPassword("unused");u.setRole("USER");u.setStatus(1);users.insert(u);
   jdbc.update("INSERT INTO knowledge_base(name,owner_id) VALUES ('reindexed web source',?)",u.getId());
@@ -44,8 +84,10 @@ class WebSourceIntegrationTest {
   mvc.perform(post(url+"/"+source+"/check").header("Authorization",auth)).andExpect(status().isOk())
     .andExpect(jsonPath("$.data.documentId").value(next.id()));
   when(fetcher.fetch(remote)).thenReturn(new PublicPageFetcher.Page(remote,"Manual","changed text"));
-  mvc.perform(post(url+"/"+source+"/check").header("Authorization",auth)).andExpect(status().isOk());
-  long imported=jdbc.queryForObject("SELECT document_id FROM web_source WHERE id=?",Long.class,source);
+  var submitted=mvc.perform(post(url+"/"+source+"/check").header("Authorization",auth)).andExpect(status().isOk())
+    .andReturn().getResponse().getContentAsString();
+  long imported=json.readTree(submitted).path("data").path("documentId").asLong();
+  org.junit.jupiter.api.Assertions.assertEquals(next.id(),jdbc.queryForObject("SELECT document_id FROM web_source WHERE id=?",Long.class,source));
   org.junit.jupiter.api.Assertions.assertEquals(next.id(),documents.selectById(imported).getPreviousVersionId());
  }
  @Autowired MockMvc mvc;@Autowired JdbcTemplate jdbc;@Autowired SysUserMapper users;@Autowired JwtTokenProvider tokens;@Autowired ObjectMapper json;

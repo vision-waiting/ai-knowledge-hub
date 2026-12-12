@@ -58,7 +58,12 @@ export const useChatStore = defineStore('chat', () => {
     const parser = createSseParser(({ event, data }) => {
       if (current !== generation) return
       if (event === 'status') status.value = data
-      if (event === 'message') { assistant.content += data; status.value = '' }
+      if (event === 'message') {
+        const fragment = JSON.parse(data)
+        if (typeof fragment?.text !== 'string') throw new Error('问答片段格式错误')
+        assistant.content += fragment.text
+        status.value = ''
+      }
       if (event === 'citation') assistant.citations?.push(JSON.parse(data) as Citation)
       if (event === 'meta') { const meta = JSON.parse(data); assistant.mode = meta.mode; assistant.model = meta.model; assistant.id = meta.messageId || assistant.id; assistant.retrieval = meta.retrieval ?? assistant.retrieval; sessionId.value = meta.sessionId || sessionId.value }
       if (event === 'session') sessionId.value = JSON.parse(data).sessionId
@@ -71,8 +76,11 @@ export const useChatStore = defineStore('chat', () => {
       }
     })
     try {
-      const response = await fetch(streamUrl(id, question, sessionId.value, provider, requestId), {
-        headers: { Authorization: `Bearer ${localStorage.getItem('ai_kh_token') || ''}`, Accept: 'text/event-stream' }, signal: active.signal,
+      const response = await fetch(streamUrl(), {
+        method: 'POST',
+        body: JSON.stringify({ knowledgeBaseId: id, question, sessionId: sessionId.value, provider, requestId }),
+        headers: { Authorization: `Bearer ${localStorage.getItem('ai_kh_token') || ''}`, Accept: 'text/event-stream', 'Content-Type': 'application/json' },
+        signal: active.signal,
       })
       if (current !== generation) { await response.body?.cancel(); return }
       if (!response.ok || !response.body) {

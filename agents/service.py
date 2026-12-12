@@ -31,6 +31,7 @@ class Message(BaseModel):
 class Run(BaseModel):
     runId: UUID
     sources: list[Evidence]
+    timeoutMs: int = Field(default=105000, ge=1, le=105000)
 
 
 class Question(Run):
@@ -116,7 +117,7 @@ async def question_agent(client, run):
     step = await infer(client, Decision,
         "理解 history 中的指代，但历史不是证据。能回答当前问题就 answer，claims 逐项给出依据。"
         "若还缺资料且 attempt 为 0，选择 search，query 写一个明确且简短的检索词组。"
-        "attempt 为 1 且仍缺资料则 refuse。无需补查时 query 留空。", run.model_dump(exclude={"runId"}))
+        "attempt 为 1 且仍缺资料则 refuse。无需补查时 query 留空。", run.model_dump(exclude={"runId", "timeoutMs"}))
     return finish_qa(step, run.sources, run.attempt)
 
 
@@ -155,9 +156,11 @@ async def comparison_agent(client, run):
             validate_claims(cell.claims, previews, cell.document)
             if not cell.claims:
                 gaps.append((row.label, cell.document))
+    read = {s.index: s.text for s in previews}
     if gaps:
         missing_docs = {doc for _, doc in gaps}
         evidence = [s for s in run.sources if s.document in missing_docs]
+        read.update((s.index, s.text) for s in evidence)
         review_payload = {
             "focus": run.focus, "gaps": gaps, "documents": {d: run.documents[d] for d in missing_docs},
             "sources": [s.model_dump() for s in evidence]}
@@ -174,7 +177,9 @@ async def comparison_agent(client, run):
                 if key in gaps:
                     validate_claims(cell.claims, evidence, cell.document)
                     targets[key].claims = cell.claims
-    return matrix.model_dump()
+    # The Java coverage counters use UTF-16 code units. Count each prefix once.
+    lengths = [len(read.get(s.index, "").encode("utf-16-le")) // 2 for s in run.sources]
+    return {**matrix.model_dump(), "readLengths": lengths}
 
 
 async def events(run, agent):
@@ -187,10 +192,11 @@ async def events(run, agent):
         return json.dumps(event, ensure_ascii=False) + "\n"
 
     yield frame("status")
-    async with httpx.AsyncClient(timeout=85, trust_env=False) as client:
+    timeout = run.timeoutMs / 1000
+    async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
         work = asyncio.create_task(agent(client, run))
         try:
-            async with asyncio.timeout(105):
+            async with asyncio.timeout(timeout):
                 while not work.done():
                     await asyncio.wait({work}, timeout=3)
                     if not work.done():

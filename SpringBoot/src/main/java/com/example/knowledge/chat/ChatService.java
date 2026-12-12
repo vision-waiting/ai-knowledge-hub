@@ -95,12 +95,13 @@ public class ChatService {
     public ChatAnswer answerStream(Long knowledgeBaseId, String question, JwtPrincipal user, Long sessionId,
                                   Consumer<String> onChunk, BooleanSupplier cancelled, Consumer<ChatMetadata> onMetadata,
                                   String provider, Consumer<String> onStatus) {
-        return answerStream(knowledgeBaseId, question, user, sessionId, onChunk, cancelled, onMetadata, provider, onStatus, null);
+        return answerStream(knowledgeBaseId, question, user, sessionId, onChunk, cancelled, onMetadata, provider, onStatus, null,
+                System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(PythonAgents.QA_BUDGET_MS));
     }
 
     public ChatAnswer answerStream(Long knowledgeBaseId, String question, JwtPrincipal user, Long sessionId,
                                   Consumer<String> onChunk, BooleanSupplier cancelled, Consumer<ChatMetadata> onMetadata,
-                                  String provider, Consumer<String> onStatus, UUID requestId) {
+                                  String provider, Consumer<String> onStatus, UUID requestId, long deadline) {
         validate(knowledgeBaseId, question, user);
         boolean useAgent = "python".equals(provider);
         if (useAgent && (agents == null || !agents.enabled())) throw new BusinessException(ErrorCode.AI_UNAVAILABLE, "Python Agent 尚未配置");
@@ -147,7 +148,7 @@ public class ChatService {
                 PythonAgents.Answer result = agents.answer(runId.toString(), normalizedQuestion, rewritten, conversation, query -> {
                     permissionService.requireKnowledgeBaseAccess(knowledgeBaseId, user, false);
                     return retriever.retrieve(knowledgeBaseId, query, RETRIEVAL_TOP_K);
-                }, cancelled, onStatus);
+                }, cancelled, onStatus, deadline);
                 permissionService.requireKnowledgeBaseAccess(knowledgeBaseId, user, false);
                 boolean sufficient = !result.sources().isEmpty();
                 String mode = sufficient ? PythonAgents.MODE : "INSUFFICIENT_CONTEXT";
